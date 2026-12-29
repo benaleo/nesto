@@ -1,0 +1,6 @@
+{
+  "name": "nesto-keepalive",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test", "deploy": "npx --yes wrangler@4.177.0 deploy" }
+}
