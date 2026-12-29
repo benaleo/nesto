@@ -1,14 +1,12 @@
 # Berkontribusi
 
-Status: baru dokumen, belum ada kode.
+Status: kode P1 ada dan diuji secara lokal; belum ada rilis. Workflow CI belum pernah berjalan.
 
 ## Alur
 
 `main` adalah branch default. Maintainer bekerja di branch `dev`, lalu PR ke `main`. Kontributor luar: fork repo, buat branch sendiri, lalu PR ke `main`.
 
 ## Cek
-
-Berlaku setelah kodenya ada:
 
 ```bash
 cargo fmt --check

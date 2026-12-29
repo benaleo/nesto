@@ -10,7 +10,7 @@
 
 ## Status
 
-Repo ini publik dan masih tahap dokumentasi: belum ada aplikasi, image, paket, atau rilis.
+Kode API sudah ada dan diuji secara lokal. Belum ada image yang diterbitkan, paket npm, rilis, atau deployment, dan belum ada upload dengan kredensial asli; hanya penolakan kredensial palsu oleh Neon yang sudah dicek. Workflow GitHub Actions sudah ada tetapi belum pernah berjalan.
 
 ## Lisensi
 
@@ -22,18 +22,28 @@ Setelah rilis pertama, siapa pun bisa menjalankan instance sendiri, dengan API k
 
 ## Menjalankan
 
+Image belum diterbitkan, jadi build dari source. Perlu Docker, `openssl`, dan `curl`.
+
 ```bash
-# rencana, belum tersedia
-docker pull ghcr.io/benaleo/nesto:vX.Y.Z
-# rencana, belum tersedia
-docker run --rm -e NESTO_API_KEY_HASH -p 10000:10000 ghcr.io/benaleo/nesto:vX.Y.Z
-# rencana, belum tersedia (build sendiri dari source)
 docker build -t nesto .
+scripts/gen-key.sh   # mencetak NESTO_API_KEY dan NESTO_API_KEY_HASH
+export NESTO_API_KEY_HASH=<hash>
+docker run --rm -e NESTO_API_KEY_HASH -p 10000:10000 nesto
+```
+
+Simpan `NESTO_API_KEY` di password manager; server hanya menerima hash-nya.
+
+`scripts/smoke.sh` menguji instance yang sedang jalan terhadap storage Neon asli. Set `NESTO_URL` (misalnya `http://localhost:10000`), `NESTO_API_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, dan `BUCKET`, lalu jalankan. Skrip meninggalkan dua object kecil di bucket.
+
+Setelah rilis pertama (belum tersedia):
+
+```bash
+docker pull ghcr.io/benaleo/nesto:vX.Y.Z
 ```
 
 Detail di [panduan deploy](docs/deploy.md).
 
-## API (rencana)
+## API
 
 | Route | Akses |
 |---|---|

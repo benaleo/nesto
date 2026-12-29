@@ -1,6 +1,6 @@
 # Roadmap nesto
 
-Centang berarti selesai. Repo sudah publik; isinya saat ini hanya dokumen.
+Centang berarti selesai. Repo sudah publik; belum ada image, rilis, atau deployment.
 
 ## Dokumen
 
@@ -14,13 +14,15 @@ Centang berarti selesai. Repo sudah publik; isinya saat ini hanya dokumen.
 
 Urutan: scaffold dan health → auth dan header storage → upload → konversi → limits → container dan CI → keepalive → secret scan → pengaturan keamanan repo → rilis image → deploy dan pengukuran.
 
-- [ ] FR-01 Upload file, nama UUID v4, response 201
-- [ ] FR-02 `convert=webp` opsional
-- [ ] FR-03 Nilai storage per request, cek endpoint
-- [ ] FR-04 API key
-- [ ] FR-05 `folder` opsional
-- [ ] FR-06 Limits dan error code stabil
-- [ ] FR-07 `/healthz`
+FR-01 sampai FR-07 sudah diimplementasikan dan diuji secara lokal; belum ada upload dengan kredensial asli; hanya penolakan kredensial palsu oleh Neon yang sudah dicek.
+
+- [x] FR-01 Upload file, nama UUID v4, response 201
+- [x] FR-02 `convert=webp` opsional
+- [x] FR-03 Nilai storage per request, cek endpoint
+- [x] FR-04 API key
+- [x] FR-05 `folder` opsional
+- [x] FR-06 Limits dan error code stabil
+- [x] FR-07 `/healthz`
 - [ ] FR-08 Docker image publik (bisa ditarik tanpa login) dan deploy pertama
 - [ ] FR-09 Keepalive Worker
 

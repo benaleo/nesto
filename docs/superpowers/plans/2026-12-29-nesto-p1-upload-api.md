@@ -6,7 +6,7 @@
 
 **Architecture:** satu crate Rust tanpa database dan tanpa tulis ke disk. Urutan proses: `authenticate → validate storage headers → take upload slot → read multipart → validate fields → convert (optional) → put object → respond`. Kegagalan sebelum "put object" tidak meninggalkan apa pun di storage. Berjalan sebagai container di Render Free; Cloudflare Worker `nesto-keepalive` memanggil `/healthz` tiap 10 menit. Tetap alive bersifat best effort, bukan jaminan.
 
-**Tech Stack:** Rust, axum 0.8 (`multipart`), tokio, `aws-sdk-s3` 1, `image` 0.25, `webp` 0.3, `imagesize` 0.13, `uuid` 1 (`v4`), `sha2` 0.10, `hex`, `subtle`, `regex`, `tracing`, `tracing-subscriber`, `serde_json`, `async-trait`, `tower` (feature `util`); dev: tokio dengan `test-util`. Feature `aws-sdk-s3`: `behavior-version-latest`, `default-https-client`, `rt-tokio`. Keepalive: JS polos, `node --test`.
+**Tech Stack:** Rust, axum 0.8 (`multipart`), tokio, `aws-sdk-s3` 1, `aws-smithy-http-client` 1, `bytes`, `image` 0.25 (`png`, `jpeg`), `webp` 0.3, `imagesize` 0.13, `uuid` 1 (`v4`), `sha2` 0.10, `hex`, `subtle`, `regex`, `tracing`, `tracing-subscriber`, `serde_json`, `async-trait`, `tower` (feature `util`); dev: `futures-util`, tokio dengan `io-util` dan `test-util`. Feature `aws-sdk-s3`: `behavior-version-latest`, `default-https-client`, `rt-tokio`. Keepalive: JS polos, `node --test`.
 
 **Commit format:** `type : message`, bahasa Inggris, lowercase, imperative, tanpa titik di akhir. Type: feat, add, del, fix, refactor, chore, docs, style, test, perf, build, ci.
 
@@ -19,7 +19,7 @@
 - Untuk T8: akun GitHub (GHCR), Render, branch `dev` Neon dengan Object Storage; Cloudflare hanya bila memakai domain sendiri atau keepalive.
 - Credential yang mungkin pernah terekspos harus dirotasi sebelum dipakai.
 
-> Dicek di scratch crate pada 2026-12-29: route health, cek hash, cek endpoint dengan semua kasus berbahaya, penamaan dan content type, builder config S3, test keepalive, `gen-key.sh`, inti konversi (batas piksel dan decoded, PNG lossless/lossy, JPEG). Belum: rotasi EXIF, input WebP, handler upload, tipe error, limits, Dockerfile, notice lisensi, CI, workflow rilis. Tidak ada yang dikirim ke storage sungguhan. Perubahan snippet dari review sesudahnya belum dicek ulang.
+> Status: Task 0 sampai 7 sudah diimplementasikan dan diuji secara lokal. Workflow GitHub belum pernah berjalan, belum ada image yang diterbitkan atau deployment, dan belum ada upload dengan kredensial asli; hanya penolakan kredensial palsu oleh Neon yang sudah dicek.
 
 ## Shared contract
 
@@ -34,7 +34,7 @@ Header upload:
 | `X-S3-Access-Key-Id` | `AWS_ACCESS_KEY_ID` | wajib, maks. 256 karakter |
 | `X-S3-Secret-Access-Key` | `AWS_SECRET_ACCESS_KEY` | wajib, maks. 256 karakter |
 | `X-S3-Region` | `AWS_REGION` | wajib, sama dengan region di endpoint |
-| `X-S3-Bucket` | `BUCKET` | wajib, `^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$` |
+| `X-S3-Bucket` | `BUCKET` | wajib, `^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`, tanpa akhiran `--op-s3`, `--x-s3`, `--xa-s3`, `--ol-s3`, `-s3alias` |
 
 Nama env di tabel adalah contoh; pemanggil boleh memakai pasangan kredensial selain kredensial utamanya.
 
@@ -65,7 +65,7 @@ Error body `{"error":{"code","message"}}`. `message` tidak pernah berisi endpoin
 | `bucket_not_found` | 422 | `NoSuchBucket` |
 | `internal` | 500 | |
 | `storage_unavailable` | 502 | storage 5xx, timeout, atau gagal koneksi |
-| `busy` | 503 | tidak dapat slot, batas total request terlewati sebelum put dimulai, atau storage `SlowDown`; dengan `Retry-After` |
+| `busy` | 503 | tidak dapat slot, batas total request terlewati sebelum put dimulai, atau storage `SlowDown` atau 429; dengan `Retry-After` |
 
 Konfigurasi server: `NESTO_API_KEY_HASH` (secret), `MAX_UPLOAD_BYTES` (default 10485760), `PORT` (diisi Render, default 10000, bind `0.0.0.0`), `RUST_LOG` (default `info`). Server tidak punya variabel `AWS_*` dan SDK tidak boleh fallback ke credential environment. Semua angka batas adalah nilai awal, disesuaikan setelah pengukuran.
 
@@ -79,10 +79,12 @@ Tipe: `Convert` (`none`, `webp`), `StorageConfig`, `UploadResult`.
 | `LICENSE.txt`, `CONTRIBUTING.md`, `SECURITY.md` | lisensi dan dokumen repo | sudah ada |
 | `src/main.rs`, `src/lib.rs` | start server, router | T0 |
 | `src/config.rs`, `src/error.rs`, `src/auth.rs` | env, error, API key | T1 |
-| `scripts/gen-key.sh`, `.env.example` | key dan hash, nama env | T1 |
+| `scripts/gen-key.sh` | key dan hash | T1 |
 | `src/storage_config.rs` | header `X-S3-*`, cek endpoint | T2 |
 | `src/storage.rs`, `src/upload.rs`, `tests/upload.rs` | `BlobStore`, handler, test router | T3 |
 | `src/images.rs` | konversi WebP | T4 |
+| `src/serve.rs` | server HTTP, batas koneksi, shutdown | |
+| `tests/serve.rs`, `tests/env.rs`, `tests/logs.rs`, `tests/storage.rs`, `tests/common/mod.rs` | test server, env, log, storage, helper | |
 | `Dockerfile`, `.dockerignore`, `render.yaml`, `.github/workflows/ci.yml` | container, CI | T6 |
 | `about.toml`, `about.hbs`, `.github/workflows/release-image.yml` | notice dependency, rilis image | T6 |
 | `ops/keepalive/{wrangler.toml,package.json,src/index.js,src/index.test.js}` | keepalive | T7 |
@@ -93,8 +95,8 @@ Tipe: `Convert` (`none`, `webp`), `StorageConfig`, `UploadResult`.
 
 **Files:** `Cargo.toml`, `src/main.rs`, `src/lib.rs`, `tests/upload.rs`
 
-- [ ] `cargo init --name nesto`, tambahkan dependency di Tech Stack (`uuid` dengan `v4` saja). Di `Cargo.toml` set `license = "MIT"`, `repository = "https://github.com/benaleo/nesto"`, `publish = false` (tidak dipublikasikan ke crates.io).
-- [ ] Tulis test yang gagal di `tests/upload.rs`:
+- [x] `cargo init --name nesto`, tambahkan dependency di Tech Stack (`uuid` dengan `v4` saja). Di `Cargo.toml` set `license = "MIT"`, `repository = "https://github.com/benaleo/nesto"`, `publish = false` (tidak dipublikasikan ke crates.io).
+- [x] Tulis test yang gagal di `tests/upload.rs`:
 
 ```rust
 #[tokio::test]
@@ -109,8 +111,8 @@ async fn healthz_is_public() {
 }
 ```
 
-- [ ] `cargo test` → gagal compile (`nesto::app` belum ada).
-- [ ] Implementasi:
+- [x] `cargo test` → gagal compile (`nesto::app` belum ada).
+- [x] Implementasi:
 
 ```rust
 pub fn app() -> Router {
@@ -124,14 +126,14 @@ async fn healthz() -> Json<serde_json::Value> {
 
 `main.rs` bind `0.0.0.0:$PORT`. `/healthz` tidak menyentuh storage.
 
-- [ ] `cargo test` → pass. `cargo clippy --all-targets -- -D warnings` → tanpa warning.
+- [x] `cargo test` → pass. `cargo clippy --all-targets -- -D warnings` → tanpa warning.
 - [ ] Commit: `feat : add project scaffold and health endpoint`
 
 ### Task 1: config, errors, API key
 
-**Files:** `src/config.rs`, `src/error.rs`, `src/auth.rs`, `src/lib.rs`, `scripts/gen-key.sh`, `.env.example`
+**Files:** `src/config.rs`, `src/error.rs`, `src/auth.rs`, `src/lib.rs`, `scripts/gen-key.sh`
 
-- [ ] Test yang gagal: tanpa header, scheme salah, dan key salah → 401 `unauthorized`; route tak dikenal → 404 `not_found`; method salah → 405 `method_not_allowed`; `Config` menolak hash yang hilang, bukan 64 karakter, huruf besar, atau bukan hex.
+- [x] Test yang gagal: tanpa header, scheme salah, dan key salah → 401 `unauthorized`; route tak dikenal → 404 `not_found`; method salah → 405 `method_not_allowed`; `Config` menolak hash yang hilang, bukan 64 karakter, huruf besar, atau bukan hex.
 
 ```rust
 #[test]
@@ -142,9 +144,9 @@ fn a_bad_hash_is_refused() {
 }
 ```
 
-- [ ] `cargo test` → gagal.
-- [ ] `AppError` berupa enum satu varian per code di Shared contract; `IntoResponse` menghasilkan body error, `Busy` menambah `Retry-After`.
-- [ ] Config dan auth; server menolak start bila hash hilang atau rusak:
+- [x] `cargo test` → gagal.
+- [x] `AppError` berupa enum satu varian per code di Shared contract; `IntoResponse` menghasilkan body error, `Busy` menambah `Retry-After`.
+- [x] Config dan auth; server menolak start bila hash hilang atau rusak:
 
 ```rust
 pub fn parse_hash(v: Option<&str>) -> Result<[u8; 32], ConfigError> {
@@ -158,9 +160,13 @@ pub fn parse_hash(v: Option<&str>) -> Result<[u8; 32], ConfigError> {
 }
 
 pub fn verify(headers: &HeaderMap, expected: &[u8; 32]) -> Result<(), AppError> {
-    let key = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
+    let (Some(value), None) = (values.next(), values.next()) else {
+        return Err(AppError::Unauthorized);
+    };
+    let key = value
+        .to_str()
+        .ok()
         .and_then(|v| v.strip_prefix("Bearer "))
         .ok_or(AppError::Unauthorized)?;
     let got = Sha256::digest(key.as_bytes());
@@ -172,7 +178,7 @@ pub fn verify(headers: &HeaderMap, expected: &[u8; 32]) -> Result<(), AppError> 
 
 Pasang sebagai `route_layer` pada `/v1/upload` agar berjalan sebelum header lain dan body, dan method salah tetap 405. Body error JSON untuk 404 dan 405 lewat `fallback` dan `method_not_allowed_fallback`.
 
-- [ ] `scripts/gen-key.sh` (32 byte acak, base64url; dijalankan operator, hasilnya tidak disimpan di repo):
+- [x] `scripts/gen-key.sh` (32 byte acak, base64url; dijalankan operator, hasilnya tidak disimpan di repo):
 
 ```bash
 #!/usr/bin/env bash
@@ -182,8 +188,7 @@ printf 'NESTO_API_KEY=%s\n' "$key"
 printf 'NESTO_API_KEY_HASH=%s\n' "$(printf %s "$key" | sha256sum | cut -d' ' -f1)"
 ```
 
-- [ ] `.env.example` berisi nama saja untuk `NESTO_API_KEY_HASH`, `MAX_UPLOAD_BYTES`, `PORT`, `RUST_LOG`.
-- [ ] `cargo test` → pass.
+- [x] `cargo test` → pass.
 - [ ] Commit: `feat : add config, error body and api key check`
 
 ### Task 2: storage headers and endpoint check
@@ -192,7 +197,7 @@ printf 'NESTO_API_KEY_HASH=%s\n' "$(printf %s "$key" | sha256sum | cut -d' ' -f1
 
 nesto menyambung ke alamat pilihan request, jadi cek ini adalah pertahanan SSRF. Tidak ada saklar untuk mematikannya, termasuk untuk test.
 
-- [ ] Test yang gagal (fungsi murni):
+- [x] Test yang gagal (fungsi murni):
 
 ```rust
 const OK: &str = "https://br-a-b-123.storage.c-2.ap-southeast-1.aws.neon.tech";
@@ -226,8 +231,8 @@ fn only_neon_storage_endpoints_pass() {
 
 Tambahkan test per header: hilang, kosong, access key atau secret 257 karakter, bucket di luar pola → `invalid_storage_config`.
 
-- [ ] `cargo test storage_config` → gagal.
-- [ ] Implementasi. String dicocokkan apa adanya, tanpa URL parser yang menormalkan input:
+- [x] `cargo test storage_config` → gagal.
+- [x] Implementasi. String dicocokkan apa adanya, tanpa URL parser yang menormalkan input:
 
 ```rust
 static HOST: LazyLock<Regex> = LazyLock::new(|| {
@@ -254,14 +259,14 @@ pub struct StorageConfig {
 
 Bentuk endpoint yang diterima: `https://<branch-id>.storage.c-<N>.<region>.aws.neon.tech`. Bila Neon menambah bentuk lain, ubah kode dengan sengaja.
 
-- [ ] `cargo test` → pass.
+- [x] `cargo test` → pass.
 - [ ] Commit: `feat : validate storage headers and endpoint`
 
 ### Task 3: BlobStore trait and upload without conversion
 
 **Files:** `src/storage.rs`, `src/upload.rs`, `src/lib.rs`, `tests/upload.rs`
 
-- [ ] Test yang gagal dengan `MemoryStore` (`app(state)` menerima store dan hash dari key test):
+- [x] Test yang gagal dengan `MemoryStore` (`app(state)` menerima store dan hash dari key test):
   - 201 dengan semua field response; byte tersimpan sama persis, `converted: false`
   - nama pada `name_fake` adalah UUID dengan versi 4
   - filename `../../a b.PNG` → `name_real` = `a b.PNG`, key tidak mengandung filename
@@ -275,8 +280,8 @@ let id = name_fake.split('.').next().unwrap();
 assert_eq!(uuid::Uuid::parse_str(id).unwrap().get_version_num(), 4);
 ```
 
-- [ ] `cargo test` → gagal.
-- [ ] Trait. Konfigurasi storage datang per request, jadi ikut di argumen:
+- [x] `cargo test` → gagal.
+- [x] Trait. Konfigurasi storage datang per request, jadi ikut di argumen:
 
 ```rust
 #[async_trait]
@@ -286,7 +291,7 @@ pub trait BlobStore: Send + Sync {
 }
 ```
 
-- [ ] `S3Store::put`: satu HTTP client dipakai bersama semua request, config S3 dibuat per request dengan credential eksplisit. `operation_timeout` sudah mencakup retry:
+- [x] `S3Store::put`: satu HTTP client dipakai bersama semua request, config S3 dibuat per request dengan credential eksplisit. `operation_timeout` sudah mencakup retry:
 
 ```rust
 let conf = aws_sdk_s3::Config::builder()
@@ -302,9 +307,9 @@ let conf = aws_sdk_s3::Config::builder()
     .build();
 ```
 
-Pemetaan error: 403 → `storage_access_denied`; `NoSuchBucket` → `bucket_not_found`; `SlowDown` → `busy`; 5xx, timeout, koneksi → `storage_unavailable`; lainnya → `internal`. Hanya nama operasi dan service error code yang disimpan. SDK tidak mengikuti redirect: perlu diverifikasi sebelum deploy.
+Pemetaan error: 403 → `storage_access_denied`; `NoSuchBucket` → `bucket_not_found`; `SlowDown` → `busy`; 5xx, timeout, koneksi → `storage_unavailable`; lainnya → `internal`. Hanya nama operasi dan service error code yang disimpan. Redirect tidak diikuti (diuji). 429 juga `busy`. Host request diperiksa lagi sebelum dikirim.
 
-- [ ] Penamaan dan Content-Type:
+- [x] Penamaan dan Content-Type:
 
 ```rust
 fn extension(name: &str) -> String {
@@ -340,20 +345,20 @@ let path = match &folder {
 
 `name_real`: bagian setelah `/` atau `\` terakhir, karakter kontrol dibuang, dipotong ke 255 byte pada batas karakter. Hanya dikembalikan, tidak dipakai di key.
 
-- [ ] `cargo test` → pass.
+- [x] `cargo test` → pass.
 - [ ] Commit: `feat : add file upload to neon object storage`
 
 ### Task 4: WebP conversion
 
 **Files:** `src/images.rs`, `src/upload.rs`
 
-- [ ] Test yang gagal (fixture dibuat di test; `empty_png` di bawah berisi header valid tanpa data pixel):
+- [x] Test yang gagal (fixture dibuat di test; `empty_png` di bawah berisi header valid tanpa data pixel):
   - PNG kecil → lossless (`VP8L`); PNG di atas 5 megapixel → lossy (`VP8 `)
   - JPEG dengan EXIF orientation → dimensi hasil sudah diputar
   - input WebP → byte sama, `converted: false`
   - byte WebP dengan filename `cover.jpg` dan `cover` (tanpa ekstensi) → `name_fake` berakhiran `.webp`, `content_type` `image/webp`, byte sama
   - teks atau GIF dengan `convert=webp` → `unsupported_image`
-  - header PNG 16384 px per sisi, atau 16-bit 5000×4000, tanpa data pixel → `image_too_large` (ditolak sebelum decode)
+  - header PNG 16384 px per sisi, atau 5000×2501, tanpa data pixel → `image_too_large` (ditolak sebelum decode)
   - semua `convert=webp` yang sukses: `name_fake` berakhiran `.webp`, `content_type` `image/webp`, apa pun filename aslinya
 
 ```rust
@@ -384,26 +389,27 @@ fn a_side_over_the_webp_limit_is_refused() {
 }
 ```
 
-- [ ] `cargo test images` → gagal.
-- [ ] Implementasi:
+- [x] `cargo test images` → gagal.
+- [x] Implementasi:
 
 ```rust
-const MAX_PIXELS: u64 = 24_000_000;
+const MAX_PIXELS: u64 = 12_500_000;
 const MAX_SIDE: u64 = 16383;
 const MAX_DECODED: u64 = 100 * 1024 * 1024;
 const MAX_LOSSLESS_PIXELS: u64 = 5_000_000;
 
+// decode_error: ImageError::Limits -> ImageTooLarge, the rest -> UnsupportedImage
 // magic bytes -> format, then imagesize::blob_size for the header caps
 let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
 let mut limits = Limits::default();
 limits.max_alloc = Some(MAX_DECODED);
 reader.limits(limits);
-let mut decoder = reader.into_decoder().map_err(|_| AppError::UnsupportedImage)?;
+let mut decoder = reader.into_decoder().map_err(decode_error)?;
 if decoder.total_bytes() > MAX_DECODED {
     return Err(AppError::ImageTooLarge);
 }
-let orientation = decoder.orientation().map_err(|_| AppError::UnsupportedImage)?;
-let mut img = DynamicImage::from_decoder(decoder).map_err(|_| AppError::UnsupportedImage)?;
+let orientation = decoder.orientation().map_err(decode_error)?;
+let mut img = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
 // by value, so the decoded source is freed before encoding
 img = if img.color().has_alpha() {
     DynamicImage::ImageRgba8(img.into_rgba8())
@@ -450,14 +456,14 @@ let ext = match convert {
 
 PNG/JPEG hasil konversi kehilangan metadata. File yang disimpan apa adanya tetap membawanya, termasuk posisi GPS pada foto.
 
-- [ ] `cargo test` → pass.
+- [x] `cargo test` → pass.
 - [ ] Commit: `feat : add optional webp conversion`
 
 ### Task 5: limits, timeouts, log checks
 
 **Files:** `src/upload.rs`, `src/lib.rs`, `src/main.rs`, `src/error.rs`, `tests/upload.rs`
 
-- [ ] Test yang gagal:
+- [x] Test yang gagal:
   - file melebihi `MAX_UPLOAD_BYTES` → 413 `file_too_large`, dengan dan tanpa `Content-Length` (body stream)
   - semua slot terpakai lebih dari 20 s → 503 `busy` + `Retry-After` (`#[tokio::test(start_paused = true)]`)
   - body macet → dihentikan setelah 60 s; storage macet → `storage_unavailable`
@@ -470,8 +476,8 @@ for secret in ["AKID-MARKER", "SECRET-MARKER", "bucket-marker", "file-marker", "
 }
 ```
 
-- [ ] `cargo test` → gagal.
-- [ ] Implementasi:
+- [x] `cargo test` → gagal.
+- [x] Implementasi:
 
 ```rust
 const MAX_CONCURRENT: usize = 4;
@@ -493,19 +499,19 @@ while let Some(chunk) = field.chunk().await.map_err(bad_multipart)? {
 
 Field teks (`folder`, `convert`) juga dibatasi ukurannya. Timeout baca body dijawab `validation`. `REQUEST_DEADLINE` dihitung sejak request sampai di nesto, di atas batas tunggal lain; lewat sebelum put dimulai = `busy`. Setelah put dimulai, timeout selalu `storage_unavailable`, karena object mungkin sudah tersimpan. Timeout put adalah yang lebih kecil dari `STORAGE_TIMEOUT` dan sisa waktu, diteruskan sebagai `operation_timeout`; kalau sisa nol, put tidak dimulai. Konversi yang sedang jalan tidak bisa dihentikan: permit dipegang sampai selesai dan hasilnya dibuang. `Retry-After` memakai nilai `SLOT_WAIT`.
 
-- [ ] Log satu baris per request: request id, status, error code, durasi, size, converted. Tidak pernah filename, endpoint, bucket, key id, header, atau body. Filter `tracing` harus menahan crate `aws_*` dan `hyper` di `warn` walaupun `RUST_LOG=debug`; pastikan lewat test.
-- [ ] `cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check` → pass.
+- [x] Log satu baris per request: request id, status, error code, durasi, size, converted; put yang gagal ditambah status HTTP dan service code yang dikenal, koneksi terputus status 0 `cancelled`, panic hanya file dan baris. Tidak pernah filename, endpoint, bucket, key id, header, atau body. Filter `tracing` harus menahan crate `aws_*` dan `hyper` di `warn` walaupun `RUST_LOG=debug`; pastikan lewat test.
+- [x] `cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check` → pass.
 - [ ] Commit: `feat : enforce upload limits and safe logging`
 
 ### Task 6: Dockerfile, CI with ci-ok, image release
 
 **Files:** `Dockerfile`, `.dockerignore`, `render.yaml`, `about.toml`, `about.hbs`, `.github/workflows/ci.yml`, `.github/workflows/release-image.yml`
 
-- [ ] Cek yang gagal: `docker build -t nesto:local .` → gagal karena Dockerfile belum ada.
-- [ ] Dockerfile:
+- [x] Cek yang gagal: `docker build -t nesto:local .` → gagal karena Dockerfile belum ada.
+- [x] Dockerfile:
 
 ```dockerfile
-FROM lukemathwalker/cargo-chef:latest-rust-1-slim-bookworm AS chef
+FROM lukemathwalker/cargo-chef:0.1.79-rust-1.100.1-slim-bookworm AS chef
 WORKDIR /app
 
 FROM chef AS planner
@@ -515,10 +521,17 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS build
 COPY --from=planner /app/recipe.json recipe.json
 RUN cargo chef cook --release --recipe-path recipe.json
-RUN cargo install cargo-about --locked --version <versi>
+RUN cargo install cargo-about --locked --version 0.9.3 --features cli
 COPY . .
 RUN cargo build --release --locked
-RUN cargo about generate about.hbs -o THIRD-PARTY-LICENSES.txt
+RUN cargo about generate --fail about.hbs -o THIRD-PARTY-LICENSES.txt
+# cargo-about only sees the MIT licence of the libwebp-sys wrapper, not the bundled libwebp
+RUN for d in "$CARGO_HOME"/registry/src/*/libwebp-sys-*/vendor; do \
+      { printf '\n%s: bundled libwebp, COPYING\n\n' "$(basename "$(dirname "$d")")" \
+        && cat "$d/COPYING" \
+        && printf '\n%s: bundled libwebp, PATENTS\n\n' "$(basename "$(dirname "$d")")" \
+        && cat "$d/PATENTS"; } >> THIRD-PARTY-LICENSES.txt || exit 1; \
+    done
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
@@ -533,9 +546,9 @@ CMD ["nesto"]
 
 `.dockerignore`: `target`, `.git`, `.env`, `.env.*`, `.omc`, `ops`, `docs`. `render.yaml` hanya referensi konfigurasi.
 
-`THIRD-PARTY-LICENSES.txt` dibuat di stage build dan tidak di-commit; `about.toml` memuat daftar lisensi yang diterima, `about.hbs` templatnya. `<versi>` `cargo-about` dipilih saat implementasi. Pemasangan dan pemanggilan `cargo-about` perlu diverifikasi. Apakah teks lisensi libwebp bawaan ikut tercakup perlu diverifikasi; bila tidak, tambahkan teksnya manual.
+`THIRD-PARTY-LICENSES.txt` dibuat di stage build dan tidak di-commit; `about.toml` memuat daftar lisensi yang diterima, `about.hbs` templatnya. `cargo-about` tidak mencakup teks lisensi libwebp bawaan, jadi Dockerfile menambahkannya.
 
-- [ ] CI:
+- [x] CI:
 
 ```yaml
 name: ci
@@ -549,7 +562,7 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
@@ -557,12 +570,12 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker build .
   keepalive:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: npm test
         working-directory: ops/keepalive
   ci-ok:
@@ -575,7 +588,7 @@ jobs:
 
 Job `keepalive` baru hijau setelah T7. Setelah workflow ini pernah berjalan, jadikan `ci-ok` check wajib pada `main` (T8).
 
-- [ ] Rilis image di `.github/workflows/release-image.yml`. Workflow ini belum dijalankan. Hanya `linux/amd64`; platform lain build dari source.
+- [x] Rilis image di `.github/workflows/release-image.yml`. Workflow ini belum dijalankan. Hanya `linux/amd64`; platform lain build dari source.
 
 ```yaml
 name: release-image
@@ -589,38 +602,47 @@ jobs:
   image:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: tag equals crate version and is on main
         run: |
           git fetch origin main --depth=1000
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
+      - run: cargo test --locked
       - run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - name: refuse to overwrite an existing tag
+        run: |
+          if docker manifest inspect "ghcr.io/benaleo/nesto:$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "image tag already exists" >&2
+            exit 1
+          fi
       - run: docker build -t "ghcr.io/benaleo/nesto:$GITHUB_REF_NAME" .
       - run: docker push "ghcr.io/benaleo/nesto:$GITHUB_REF_NAME"
 ```
 
-- [ ] `docker build -t nesto:local .` → sukses; `docker run --rm -e NESTO_API_KEY_HASH -p 10000:10000 nesto:local` (variabel berisi hash key uji di shell) lalu `curl -fsS localhost:10000/healthz` → `"status":"ok"`.
+- [x] `docker build -t nesto:local .` → sukses; `docker run --rm -e NESTO_API_KEY_HASH -p 10000:10000 nesto:local` (variabel berisi hash key uji di shell) lalu `curl -fsS localhost:10000/healthz` → `"status":"ok"`.
 - [ ] Commit: `ci : add container image and checks`
 
 ### Task 7: keepalive Worker
 
 **Files:** `ops/keepalive/{wrangler.toml,package.json,src/index.js,src/index.test.js}`
 
-- [ ] `package.json`:
+- [x] `package.json`:
 
 ```json
 {
   "name": "nesto-keepalive",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test", "deploy": "npx --yes wrangler deploy" }
+  "scripts": { "test": "node --test", "deploy": "npx --yes wrangler@4.177.0 deploy" }
 }
 ```
 
-- [ ] Test yang gagal:
+- [x] Test yang gagal:
 
 ```js
 import test from 'node:test';
@@ -630,7 +652,12 @@ import { ping } from './index.js';
 const url = 'https://example.test/healthz';
 const log = () => {};
 
-test('rejects http', () => assert.rejects(ping('http://example.test', { log })));
+test('rejects http', async () => {
+  let calls = 0;
+  const fetchImpl = async () => ({ status: (calls++, 200) });
+  await assert.rejects(ping('http://example.test', { fetchImpl, log }), /must be https/);
+  assert.equal(calls, 0);
+});
 
 test('only 2xx counts, two attempts', async () => {
   let calls = 0;
@@ -645,8 +672,8 @@ test('second attempt can succeed', async () => {
 });
 ```
 
-- [ ] `npm test` → gagal.
-- [ ] `src/index.js`:
+- [x] `npm test` → gagal.
+- [x] `src/index.js`:
 
 ```js
 const TIMEOUT_MS = 60_000;
@@ -686,7 +713,7 @@ export default {
   },
 };
 ```
-- [ ] `wrangler.toml`:
+- [x] `wrangler.toml`:
 
 ```toml
 name = "nesto-keepalive"
@@ -704,7 +731,7 @@ HEALTH_URL = "https://nesto.example.com/healthz"
 
 `HEALTH_URL` di atas placeholder; operator memberikan nilai asli saat deploy dengan `npm run deploy -- --var HEALTH_URL:https://<host>/healthz` (perlu diverifikasi).
 
-- [ ] `npm test` → pass. Jangan deploy di task ini.
+- [x] `npm test` → pass. Jangan deploy di task ini.
 - [ ] Commit: `feat : add keepalive worker`
 
 ### Task 8: deploy, smoke test, measurement on Render Free
@@ -722,7 +749,7 @@ Langkah rinci ada di [deploy.md](../../deploy.md).
 - [ ] **manual** Smoke test di host Render dengan branch `dev` Neon → `/healthz` 200, upload 201, key salah 401.
 - [ ] **manual** Opsional: pasang domain dan DNS (DNS only), ulangi smoke test, matikan subdomain `onrender.com`.
 - [ ] **manual** Opsional: deploy keepalive, cek log menunjukkan `keepalive 200`.
-- [ ] **manual** Ukur di Render Free dan catat di bagian "Hasil pengukuran" deploy.md: durasi konversi JPEG, PNG lossless dekat 5 megapixel, PNG dan JPEG dekat 24 megapixel; memori puncak; restart atau OOM; waktu bangun setelah spin down; upload paralel.
+- [ ] **manual** Ukur di Render Free dan catat di bagian "Hasil pengukuran" deploy.md: durasi konversi JPEG, PNG lossless dekat 5 megapixel, PNG dan JPEG dekat 12,5 megapixel; memori puncak; restart atau OOM; waktu bangun setelah spin down; upload paralel.
 - [ ] Sesuaikan konstanta di T4/T5 bila hasil ukur menuntut, dengan test.
 - [ ] Centang FR di ROADMAP hanya untuk yang terbukti.
 - [ ] Commit: `docs : record first deploy measurements`
