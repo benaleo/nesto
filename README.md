@@ -48,10 +48,10 @@ Detail di [panduan deploy](docs/deploy.md).
 | Route | Akses |
 |---|---|
 | `GET /healthz` | publik |
-| `POST /v1/upload` | API key |
+| `POST /v1/neon/upload` | API key |
 
 ```bash
-curl -sS --max-time 90 "$NESTO_URL/v1/upload" \
+curl -sS --max-time 90 "$NESTO_URL/v1/neon/upload" \
   -H "Authorization: Bearer $NESTO_API_KEY" \
   -H "X-S3-Endpoint: $AWS_ENDPOINT_URL_S3" \
   -H "X-S3-Access-Key-Id: $AWS_ACCESS_KEY_ID" \

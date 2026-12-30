@@ -67,23 +67,23 @@ ok=1
 [[ $status == 200 ]] && ok=0
 report "$ok" 'healthz 200'
 
-request -X POST -F "file=@$tmp/smoke.png" "$base/v1/upload" < <(auth "${NESTO_API_KEY}-wrong")
+request -X POST -F "file=@$tmp/smoke.png" "$base/v1/neon/upload" < <(auth "${NESTO_API_KEY}-wrong")
 ok=1
 [[ $status == 401 ]] && ok=0
 report "$ok" 'wrong key 401'
 
-request -F "file=@$tmp/smoke.png" "$base/v1/upload" < <(auth "$NESTO_API_KEY"; storage https://example.com)
+request -F "file=@$tmp/smoke.png" "$base/v1/neon/upload" < <(auth "$NESTO_API_KEY"; storage https://example.com)
 ok=1
 [[ $status == 422 ]] && has '"code":"invalid_storage_config"' && ok=0
 report "$ok" 'non-neon endpoint 422 invalid_storage_config'
 
-request -F "file=@$tmp/smoke.png" "$base/v1/upload" < <(auth "$NESTO_API_KEY"; storage "$AWS_ENDPOINT_URL_S3")
+request -F "file=@$tmp/smoke.png" "$base/v1/neon/upload" < <(auth "$NESTO_API_KEY"; storage "$AWS_ENDPOINT_URL_S3")
 ok=1
 [[ $status == 201 ]] && has '"converted":false' && ok=0
 report "$ok" 'upload without convert 201'
 if [[ $status == 201 ]]; then printf '      created: %s\n' "$(object_path)"; fi
 
-request -F "file=@$tmp/smoke.png" -F convert=webp "$base/v1/upload" < <(auth "$NESTO_API_KEY"; storage "$AWS_ENDPOINT_URL_S3")
+request -F "file=@$tmp/smoke.png" -F convert=webp "$base/v1/neon/upload" < <(auth "$NESTO_API_KEY"; storage "$AWS_ENDPOINT_URL_S3")
 ok=1
 [[ $status == 201 ]] && has '"converted":true' && [[ $(object_path) == *.webp ]] && ok=0
 report "$ok" 'upload with convert=webp 201'

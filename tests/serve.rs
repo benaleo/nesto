@@ -35,7 +35,7 @@ async fn start(
 async fn raw(addr: SocketAddr, key: &str, region: &str, size: usize) -> String {
     let body = multipart(&[file("a.txt", &vec![b'a'; size])]);
     let head = format!(
-        "POST /v1/upload HTTP/1.1\r\nhost: test\r\nauthorization: Bearer {key}\r\n\
+        "POST /v1/neon/upload HTTP/1.1\r\nhost: test\r\nauthorization: Bearer {key}\r\n\
          content-type: multipart/form-data; boundary={BOUNDARY}\r\n\
          x-s3-endpoint: {ENDPOINT}\r\nx-s3-access-key-id: a\r\n\
          x-s3-secret-access-key: b\r\nx-s3-region: {region}\r\n\

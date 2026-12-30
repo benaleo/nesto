@@ -67,7 +67,7 @@ Cloudflare Worker nesto-keepalive ── */10 ── GET /healthz ───▶ n
 | Route | Akses | Fungsi |
 |---|---|---|
 | `GET /healthz` | publik | `{"status":"ok","version":"<cargo version>"}`; tidak menyentuh storage |
-| `POST /v1/upload` | API key | upload |
+| `POST /v1/neon/upload` | API key | upload |
 
 - Route lain 404 dengan body error. Tanpa header CORS.
 - Domain sendiri opsional (contoh `nesto.example.com`). Jika dipakai: DNS tanpa proxy (CNAME ke host Render), sehingga kredensial storage tidak melewati pihak ketiga; koneksi TLS berakhir di Render, lalu subdomain `onrender.com` dinonaktifkan. Tanpa domain sendiri, subdomain `onrender.com` tetap dipakai.
@@ -77,7 +77,7 @@ Cloudflare Worker nesto-keepalive ── */10 ── GET /healthz ───▶ n
 
 ### 6.1 Request
 
-`POST /v1/upload`, `Content-Type: multipart/form-data`
+`POST /v1/neon/upload`, `Content-Type: multipart/form-data`
 
 | Header | Nama env di sisi pemanggil | Aturan |
 |---|---|---|
@@ -101,7 +101,7 @@ Dipakai header, bukan form field, karena header sudah lengkap sebelum body dibac
 Urutan field bebas. Field ganda atau tidak dikenal menghasilkan `validation`.
 
 ```bash
-curl -sS --max-time 90 "$NESTO_URL/v1/upload" \
+curl -sS --max-time 90 "$NESTO_URL/v1/neon/upload" \
   -H "Authorization: Bearer $NESTO_API_KEY" \
   -H "X-S3-Endpoint: $AWS_ENDPOINT_URL_S3" \
   -H "X-S3-Access-Key-Id: $AWS_ACCESS_KEY_ID" \
@@ -211,7 +211,7 @@ Hanya bila diminta. P1 menerima Neon saja.
 | `aws-s3` | `^s3\.([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com$` | sama dengan region di host |
 | `custom` | nama host persis yang terdaftar di env `ALLOWED_S3_HOSTS` | nilai apa pun yang cocok `^[a-z0-9-]{1,63}$` |
 
-- Tabel provider di kode menggantikan pola tunggal. Provider ditentukan dengan mencocokkan endpoint, tidak pernah disebut oleh request. Header, form field, response, dan error code tetap sama.
+- Tabel provider di kode menggantikan pola tunggal. Tiap provider punya route sendiri (`/v1/{provider}/upload`, misalnya `/v1/r2/upload`), dan endpoint harus cocok dengan pola provider di route itu; selain itu `invalid_storage_config`. Header, form field, response, dan error code sama di semua route.
 - `ALLOWED_S3_HOSTS`: nama host persis dipisah koma, hanya diisi operator; tanpa wildcard, alamat IP, atau port; default kosong. Request tidak bisa memperluasnya, karena SSRF. Aturan 7.1 lainnya tetap berlaku (https, tanpa userinfo, path, redirect).
 - Sebelum sebuah provider diaktifkan, periksa: dukungan path-style, pengaturan checksum, error code (`SlowDown`, 403, bucket tidak ada), kredensial write-only, dan smoke test manual di storage asli.
 - Urutan mengikuti kebutuhan; kandidat pertama default R2.

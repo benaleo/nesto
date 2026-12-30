@@ -87,7 +87,7 @@ async fn auth_comes_first() {
         vec!["Bearer wrong".to_string()],
         vec![good.clone(), good.clone()],
     ] {
-        let mut req = Request::post("/v1/upload");
+        let mut req = Request::post("/v1/neon/upload");
         for v in &values {
             req = req.header("authorization", v);
         }
@@ -100,10 +100,12 @@ async fn auth_comes_first() {
 
 #[tokio::test]
 async fn unknown_route_and_wrong_method_are_json() {
-    let req = Request::get("/nope").body(Body::empty()).unwrap();
-    let (status, _, json) = send(state(store()), req).await;
-    assert_eq!((status, &json["error"]["code"]), (404, &"not_found".into()));
-    for req in [Request::get("/v1/upload"), Request::post("/healthz")] {
+    for path in ["/nope", "/v1/upload", "/v1/r2/upload"] {
+        let req = Request::post(path).body(Body::empty()).unwrap();
+        let (status, _, json) = send(state(store()), req).await;
+        assert_eq!((status, &json["error"]["code"]), (404, &"not_found".into()));
+    }
+    for req in [Request::get("/v1/neon/upload"), Request::post("/healthz")] {
         let req = req.body(Body::empty()).unwrap();
         let (status, _, json) = send(state(store()), req).await;
         assert_eq!(status, 405);

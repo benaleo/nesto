@@ -106,7 +106,7 @@ pub fn multipart(parts: &[Part]) -> Vec<u8> {
 }
 
 pub fn request() -> request::Builder {
-    Request::post("/v1/upload")
+    Request::post("/v1/neon/upload")
         .header("authorization", format!("Bearer {KEY}"))
         .header(
             "content-type",
@@ -128,7 +128,7 @@ pub fn wire(parts: &[Part]) -> Vec<u8> {
         .body(())
         .unwrap()
         .into_parts();
-    let mut out = b"POST /v1/upload HTTP/1.1\r\n".to_vec();
+    let mut out = b"POST /v1/neon/upload HTTP/1.1\r\n".to_vec();
     for (name, value) in &head.headers {
         out.extend([name.as_str().as_bytes(), b": ", value.as_bytes(), b"\r\n"].concat());
     }

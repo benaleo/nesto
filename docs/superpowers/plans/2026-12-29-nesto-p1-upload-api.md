@@ -23,7 +23,7 @@
 
 ## Shared contract
 
-Route: `GET /healthz` (publik), `POST /v1/upload` (API key). Lainnya 404 dengan body error. Tanpa header CORS.
+Route: `GET /healthz` (publik), `POST /v1/neon/upload` (API key). Lainnya 404 dengan body error. Tanpa header CORS.
 
 Header upload:
 
@@ -176,7 +176,7 @@ pub fn verify(headers: &HeaderMap, expected: &[u8; 32]) -> Result<(), AppError> 
 }
 ```
 
-Pasang sebagai `route_layer` pada `/v1/upload` agar berjalan sebelum header lain dan body, dan method salah tetap 405. Body error JSON untuk 404 dan 405 lewat `fallback` dan `method_not_allowed_fallback`.
+Pasang sebagai `route_layer` pada `/v1/neon/upload` agar berjalan sebelum header lain dan body, dan method salah tetap 405. Body error JSON untuk 404 dan 405 lewat `fallback` dan `method_not_allowed_fallback`.
 
 - [x] `scripts/gen-key.sh` (32 byte acak, base64url; dijalankan operator, hasilnya tidak disimpan di repo):
 
