@@ -1,0 +1,38 @@
+[package]
+name = "nesto"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/benaleo/nesto"
+publish = false
+
+[dependencies]
+async-trait = "0.1"
+aws-sdk-s3 = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
+aws-smithy-http-client = { version = "1", features = ["rustls-aws-lc"] }
+axum = { version = "0.8", features = ["multipart"] }
+bytes = "1"
+futures-util = "0.3"
+hex = "0.4"
+http-body = "1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["server-graceful", "service", "tokio"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+imagesize = "0.13"
+regex = "1"
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std", "registry"] }
+uuid = { version = "1", features = ["v4"] }
+webp = { version = "0.3", default-features = false }
+
+[dev-dependencies]
+aws-smithy-runtime-api = { version = "1", features = ["client"] }
+tokio = { version = "1", features = ["io-util", "test-util"] }
+
+[profile.dev.package."*"]
+opt-level = 2

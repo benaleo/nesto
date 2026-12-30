@@ -4,7 +4,7 @@
 - Status: draft
 - Maintainer: Benaleo
 
-Kebutuhan produk ada di [PRD](2026-12-29-nesto-prd.md). Belum ada yang dibangun, diuji, atau di-deploy; repo sudah publik, tetapi belum ada kode, image, paket, atau rilis. Sebagian snippet hanya dicek lokal di scratch crate (lihat catatan di plan P1).
+Kebutuhan produk ada di [PRD](2026-12-29-nesto-prd.md). Kode P1 ada dan diuji secara lokal; belum ada image yang diterbitkan, paket npm, rilis, atau deployment, dan belum ada upload dengan kredensial asli; hanya penolakan kredensial palsu oleh Neon yang sudah dicek.
 
 ## 1. Tujuan
 
@@ -67,7 +67,7 @@ Cloudflare Worker nesto-keepalive ── */10 ── GET /healthz ───▶ n
 | Route | Akses | Fungsi |
 |---|---|---|
 | `GET /healthz` | publik | `{"status":"ok","version":"<cargo version>"}`; tidak menyentuh storage |
-| `POST /v1/upload` | API key | upload |
+| `POST /v1/neon/upload` | API key | upload |
 
 - Route lain 404 dengan body error. Tanpa header CORS.
 - Domain sendiri opsional (contoh `nesto.example.com`). Jika dipakai: DNS tanpa proxy (CNAME ke host Render), sehingga kredensial storage tidak melewati pihak ketiga; koneksi TLS berakhir di Render, lalu subdomain `onrender.com` dinonaktifkan. Tanpa domain sendiri, subdomain `onrender.com` tetap dipakai.
@@ -77,7 +77,7 @@ Cloudflare Worker nesto-keepalive ── */10 ── GET /healthz ───▶ n
 
 ### 6.1 Request
 
-`POST /v1/upload`, `Content-Type: multipart/form-data`
+`POST /v1/neon/upload`, `Content-Type: multipart/form-data`
 
 | Header | Nama env di sisi pemanggil | Aturan |
 |---|---|---|
@@ -86,7 +86,7 @@ Cloudflare Worker nesto-keepalive ── */10 ── GET /healthz ───▶ n
 | `X-S3-Access-Key-Id` | `AWS_ACCESS_KEY_ID` | wajib, maksimal 256 karakter |
 | `X-S3-Secret-Access-Key` | `AWS_SECRET_ACCESS_KEY` | wajib, maksimal 256 karakter |
 | `X-S3-Region` | `AWS_REGION` | wajib, harus sama dengan region di endpoint |
-| `X-S3-Bucket` | `BUCKET` | wajib, `^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$` |
+| `X-S3-Bucket` | `BUCKET` | wajib, `^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`; akhiran `--op-s3`, `--x-s3`, `--xa-s3`, `--ol-s3`, `-s3alias` ditolak karena AWS SDK mengirimnya ke host lain |
 
 Nama env di tabel adalah contoh; pemanggil boleh memakai pasangan kredensial selain kredensial utamanya.
 
@@ -101,7 +101,7 @@ Dipakai header, bukan form field, karena header sudah lengkap sebelum body dibac
 Urutan field bebas. Field ganda atau tidak dikenal menghasilkan `validation`.
 
 ```bash
-curl -sS --max-time 90 "$NESTO_URL/v1/upload" \
+curl -sS --max-time 90 "$NESTO_URL/v1/neon/upload" \
   -H "Authorization: Bearer $NESTO_API_KEY" \
   -H "X-S3-Endpoint: $AWS_ENDPOINT_URL_S3" \
   -H "X-S3-Access-Key-Id: $AWS_ACCESS_KEY_ID" \
@@ -141,8 +141,9 @@ Nilai header yang diberikan ke `curl` terlihat di daftar proses lokal; pakai con
   - Hasilnya selalu berekstensi `.webp` dengan `content_type` `image/webp`, juga untuk input WebP, apa pun filename aslinya.
   - JPEG: orientasi EXIF diterapkan, lossy quality 85.
   - PNG: lossless sampai 5 megapiksel, di atas itu lossy quality 90.
-  - Batas: 24 megapiksel, 16383 px per sisi, 100 MiB setelah decode; diperiksa dari header gambar sebelum decode. Jika lewat: `image_too_large`.
-- Nilai awal. Kecepatan pada 0.1 CPU belum diketahui dan harus diukur pada deploy pertama.
+  - Batas: 12,5 megapiksel (gambar 24 megapiksel RGBA memakai sekitar 590 MB dan menghabiskan memori instance 512 MB; lihat hasil pengukuran di [panduan deploy](../../deploy.md)), 16383 px per sisi, 100 MiB setelah decode; diperiksa dari header gambar sebelum decode. Jika lewat: `image_too_large`.
+- PNG animasi hanya menyisakan frame pertama, dan profil warna dibuang saat konversi.
+- Nilai awal. Kecepatan pada 0.1 CPU sudah diukur lokal (lihat [panduan deploy](../../deploy.md)), belum di Render.
 - PNG/JPEG yang dikonversi kehilangan metadata. File yang disimpan apa adanya mempertahankan metadata, termasuk posisi GPS pada foto.
 
 ### 6.4 Errors
@@ -164,10 +165,11 @@ Body `{"error":{"code","message"}}`.
 | `bucket_not_found` | 422 | `NoSuchBucket` |
 | `internal` | 500 | kesalahan internal |
 | `storage_unavailable` | 502 | storage 5xx, timeout, atau gagal koneksi |
-| `busy` | 503 | slot tidak tersedia tepat waktu, batas total request terlewati sebelum put dimulai, atau storage `SlowDown`; disertai `Retry-After` |
+| `busy` | 503 | slot tidak tersedia tepat waktu, batas total request terlewati sebelum put dimulai, atau storage `SlowDown` atau 429; disertai `Retry-After` |
 
 - 401 hanya untuk key `nesto`; kredensial storage yang salah menghasilkan 422, sehingga pemanggil bisa membedakannya.
 - `message` tidak pernah memuat endpoint, key id, bucket, atau error mentah storage.
+- `busy` setelah `SlowDown` jarang, tetapi bisa, meninggalkan object dari percobaan sebelumnya.
 - Tidak idempoten: setiap panggilan sukses membuat objek baru. Setelah timeout, koneksi terputus, respons tidak sah, `storage_unavailable`, atau `internal`, objek bisa saja sudah ada tanpa diketahui namanya (orphan). Jangan retry otomatis.
 
 ## 7. Keamanan
@@ -180,13 +182,14 @@ Acuan keamanan: OWASP ASVS.
 - scheme `https`; tanpa port, userinfo, query, atau fragment; path kosong atau `/`
 - host huruf kecil harus cocok penuh dengan `^br-[a-z0-9-]+\.storage\.c-[0-9]+\.([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.aws\.neon\.tech$`; region yang ditangkap sama dengan `X-S3-Region`
 - bentuk yang terdokumentasi: `https://<branch-id>.storage.c-<N>.<region>.aws.neon.tech`. Jika Neon menambah bentuk lain, ubah kode secara sengaja; tidak ada saklar untuk mematikan pemeriksaan, termasuk untuk tes
-- redirect tidak diikuti; bahwa SDK berperilaku demikian: perlu diverifikasi
+- host request diperiksa lagi tepat sebelum dikirim
+- redirect tidak diikuti; perilaku ini diuji
 
 ### 7.2 Secrets
 
 - API key: 32 byte acak, base64url. Server hanya menyimpan SHA-256 hex huruf kecil di `NESTO_API_KEY_HASH`; hash cepat cukup untuk entropi ini. Perbandingan constant-time. Hash hilang atau malformed: service menolak start.
-- Kredensial storage hanya ada di memori selama satu request. Tipenya tanpa `Debug`; header dan body tidak pernah di-log. Log berisi request id, status, error code, durasi, ukuran, converted. Tanpa filename, endpoint, bucket, atau key id.
-- Error SDK diringkas menjadi operasi dan service error code.
+- Kredensial storage hanya ada di memori selama satu request. Tipenya tanpa `Debug`; header dan body tidak pernah di-log. Log berisi request id, status, error code, durasi, ukuran, converted; untuk put yang gagal ditambah status HTTP dan service code yang dikenal. Koneksi yang terputus setelah body dibaca dicatat sebagai status 0 `cancelled`; terputus saat body dibaca dicatat sebagai `validation`. Panic hanya mencatat file dan baris. Tanpa filename, endpoint, bucket, atau key id.
+- Error SDK diringkas menjadi status HTTP dan service error code yang dikenal.
 - Kredensial yang disarankan: kredensial Neon terpisah dengan `storage:write` saja (cukup untuk PutObject), opsional dengan masa berlaku maksimal 365 hari. Cakupannya seluruh branch dan juga mengizinkan delete.
 - Mengirim kredensial storage berumur panjang di setiap request adalah pilihan desain supaya server tidak menyimpan konfigurasi, dan risiko utama: siapa pun yang menguasai `nesto` atau pemanggil bisa membacanya. Alternatif lebih aman untuk nanti: pemanggil mengirim presigned PUT URL, atau `nesto` menyimpan storage profile bernama.
 - Hanya server ke server. API key dan `X-S3-*` tidak boleh sampai ke browser.
@@ -195,7 +198,7 @@ Acuan keamanan: OWASP ASVS.
 ### 7.3 Lisensi dan image publik
 
 - `LICENSE.txt` di root berisi teks MIT. `Cargo.toml`: `license = "MIT"`, `repository`, `publish = false` (tidak dipublikasikan ke crates.io).
-- Image publik memuat dependency terkompilasi, termasuk libwebp, jadi membawa `LICENSE.txt` dan `THIRD-PARTY-LICENSES.txt` hasil generate di `/usr/share/doc/nesto/`. Tool: `cargo-about`; apakah teks libwebp yang dibundel ikut tercakup: perlu diverifikasi, jika tidak teksnya ditambahkan manual.
+- Image publik memuat dependency terkompilasi, termasuk libwebp, jadi membawa `LICENSE.txt` dan `THIRD-PARTY-LICENSES.txt` hasil generate di `/usr/share/doc/nesto/`. Tool: `cargo-about`; teks libwebp yang dibundel tidak tercakup, jadi `COPYING` dan `PATENTS`-nya ditambahkan di Dockerfile.
 
 ### 7.4 Provider lain (P3)
 
@@ -208,7 +211,7 @@ Hanya bila diminta. P1 menerima Neon saja.
 | `aws-s3` | `^s3\.([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com$` | sama dengan region di host |
 | `custom` | nama host persis yang terdaftar di env `ALLOWED_S3_HOSTS` | nilai apa pun yang cocok `^[a-z0-9-]{1,63}$` |
 
-- Tabel provider di kode menggantikan pola tunggal. Provider ditentukan dengan mencocokkan endpoint, tidak pernah disebut oleh request. Header, form field, response, dan error code tetap sama.
+- Tabel provider di kode menggantikan pola tunggal. Tiap provider punya route sendiri (`/v1/{provider}/upload`, misalnya `/v1/r2/upload`), dan endpoint harus cocok dengan pola provider di route itu; selain itu `invalid_storage_config`. Header, form field, response, dan error code sama di semua route.
 - `ALLOWED_S3_HOSTS`: nama host persis dipisah koma, hanya diisi operator; tanpa wildcard, alamat IP, atau port; default kosong. Request tidak bisa memperluasnya, karena SSRF. Aturan 7.1 lainnya tetap berlaku (https, tanpa userinfo, path, redirect).
 - Sebelum sebuah provider diaktifkan, periksa: dukungan path-style, pengaturan checksum, error code (`SlowDown`, 403, bucket tidak ada), kredensial write-only, dan smoke test manual di storage asli.
 - Urutan mengikuti kebutuhan; kandidat pertama default R2.
@@ -221,6 +224,10 @@ Hanya bila diminta. P1 menerima Neon saja.
 - Batas total 75 s per request, dihitung sejak sampai di `nesto`, di atas batas tunggal; lewat sebelum put dimulai = `busy`. Setelah put dimulai, timeout selalu `storage_unavailable`, karena object mungkin sudah tersimpan. Timeout storage adalah yang lebih kecil dari 60 s dan sisa waktu (`operation_timeout`, mencakup retry); put tidak dimulai kalau sisa nol. Konversi yang sedang jalan tidak bisa dihentikan: permit dipegang sampai selesai, hasilnya dibuang.
 - Pemanggil membangunkan service dengan `GET /healthz` dulu, lalu upload dengan timeout minimal 90 detik.
 - Satu HTTP client dipakai bersama semua request; config S3 dibuat per request dengan kredensial eksplisit.
+- Timeout baca header 120 s, sekaligus batas koneksi keep-alive yang menganggur; dibuat lebih panjang dari umumnya proxy agar koneksi tidak ditutup lebih dulu oleh server. Paling banyak 256 koneksi.
+- Setelah error, sisa body masih dibaca lalu dibuang: untuk 401 sampai 1 MiB atau 2 s, lainnya sampai batas upload atau 10 s. Tidak ada pembacaan sisa setelah timeout baca body, atau bila `Expect: 100-continue` dikirim dan body tidak pernah dibaca.
+- Shutdown paling lama 25 s.
+- `MAX_UPLOAD_BYTES` paling besar 104857600.
 - Tanpa rate limit per pemanggil di P1: satu key tepercaya, batas di atas membatasi beban.
 
 Angka di bagian ini berupa konstanta. Semua angka adalah nilai awal yang disesuaikan setelah diukur di Render Free.
@@ -255,11 +262,12 @@ Tipe:
 
 ```
 nesto/
-  Cargo.toml  Cargo.lock  Dockerfile  .dockerignore  render.yaml  .env.example
-  src/{main,lib,config,error,auth,storage_config,storage,images,upload}.rs
-  tests/upload.rs                # router with an in-memory store
+  Cargo.toml  Cargo.lock  Dockerfile  .dockerignore  render.yaml
+  src/{main,lib,serve,config,error,auth,storage_config,storage,images,upload}.rs
+  tests/{upload,serve,env,logs,storage}.rs  tests/common/mod.rs
   ops/keepalive/{wrangler.toml,package.json,src/index.js,src/index.test.js}
   scripts/gen-key.sh             # prints a new key and its hash
+  scripts/smoke.sh               # checks a running instance
   LICENSE.txt  CONTRIBUTING.md  SECURITY.md
   about.toml  about.hbs          # third-party notices
   packages/client/               # P2
@@ -273,7 +281,7 @@ Testing:
 - CI check `ci-ok`: fmt, clippy dengan warning sebagai error, tes, Docker build, tes keepalive. Runner standar GitHub gratis untuk repo publik. Setelah workflow CI pernah berjalan, `ci-ok` dijadikan check wajib pada `main`.
 
 Delivery:
-- Image dibuat oleh GitHub Actions (`release-image.yml`) dari tag `vX.Y.Z` yang berada di `main` dan sama dengan versi Cargo, lalu didorong ke `ghcr.io/benaleo/nesto:vX.Y.Z`. Build-nya terlihat publik dan tidak butuh token pribadi. Workflow ini belum dibuat.
+- Image dibuat oleh GitHub Actions (`release-image.yml`) dari tag `vX.Y.Z` yang berada di `main` dan sama dengan versi Cargo, lalu didorong ke `ghcr.io/benaleo/nesto:vX.Y.Z`. Build-nya terlihat publik dan tidak butuh token pribadi. Workflow ini belum pernah berjalan.
 - Hanya `linux/amd64`; platform lain build dari source. Operator juga boleh build sendiri: `docker build -t nesto .`
 - Paket GHCR baru awalnya private dan harus dijadikan publik secara manual; apakah bisa dibatalkan: perlu diverifikasi.
 - Render "Existing Image" menarik image publik tanpa kredensial registry. `render.yaml` hanya konfigurasi referensi. Rollback: deploy image lama.

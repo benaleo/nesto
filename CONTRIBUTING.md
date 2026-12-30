@@ -1,14 +1,12 @@
 # Berkontribusi
 
-Status: baru dokumen, belum ada kode.
+Status: kode P1 ada dan diuji secara lokal; belum ada rilis. CI berjalan di setiap push ke `dev` dan `main`.
 
 ## Alur
 
 `main` adalah branch default. Maintainer bekerja di branch `dev`, lalu PR ke `main`. Kontributor luar: fork repo, buat branch sendiri, lalu PR ke `main`.
 
 ## Cek
-
-Berlaku setelah kodenya ada:
 
 ```bash
 cargo fmt --check
@@ -25,4 +23,5 @@ cargo test
 
 - Jangan taruh secret, endpoint asli, atau nama bucket di issue, test, atau log.
 - Perubahan kontrak HTTP dimulai dengan issue.
+- Setiap perubahan kontrak HTTP (method, path, header, field, response, error code) ditulis dulu di repo ini: kode, test, dan [design](docs/superpowers/specs/2026-12-29-nesto-design.md) bagian 6. Setelah itu maintainer menyalinnya ke contract `nesto` di Lokapi sebagai draft, untuk direview sebelum dipublikasikan. Kalau keduanya berbeda, repo ini yang benar.
 - Kontribusi dilisensikan dengan MIT ([LICENSE.txt](LICENSE.txt)), tanpa CLA.

@@ -1,6 +1,6 @@
 # Deploy nesto
 
-Status: rencana, belum dijalankan. Repo publik, tetapi belum ada kode, image, atau rilis.
+Status: rencana, belum dijalankan. Kode sudah ada, tetapi belum ada image yang diterbitkan, rilis, atau deployment.
 
 Panduan ini untuk siapa pun yang menjalankan instance sendiri. Bagian rilis image hanya untuk maintainer.
 
@@ -15,23 +15,25 @@ Repo publik, jadi setiap push langsung terlihat. Sebelum push, pastikan tidak ad
 - [ ] Sebelum rilis: secret scan atas seluruh riwayat bersih.
 - [ ] Aktifkan private vulnerability reporting.
 - [ ] Aktifkan secret scanning dengan push protection.
-- [ ] Aktifkan proteksi `main`; tambahkan check wajib `ci-ok` setelah workflow CI ada dan pernah berjalan.
+- [ ] Aktifkan proteksi `main`; tambahkan check wajib `ci-ok` setelah workflow CI pernah berjalan.
 
-Push tag `vX.Y.Z` (dari `main`, sama dengan versi Cargo) menjalankan `.github/workflows/release-image.yml`, yang membangun dan mendorong `ghcr.io/benaleo/nesto:vX.Y.Z` untuk `linux/amd64`. Workflow ini belum dibuat dan belum dijalankan.
+Push tag `vX.Y.Z` (dari `main`, sama dengan versi Cargo) menjalankan `.github/workflows/release-image.yml`, yang membangun dan mendorong `ghcr.io/benaleo/nesto:vX.Y.Z` untuk `linux/amd64`. Workflow ini menjalankan test sebelum build dan menolak menimpa tag image yang sudah ada; bila pengecekan tag gagal karena sebab lain (termasuk `denied`), workflow berhenti. Workflow ini belum pernah berjalan.
+
+GHCR bisa menjawab `denied` untuk package yang belum ada (perlu diverifikasi). Bila rilis pertama gagal karena itu, dorong satu image dengan tangan (tag selain `vX.Y.Z`, misalnya `bootstrap`), beri repo ini akses write di pengaturan package, lalu jalankan ulang workflow.
 
 Package GHCR baru awalnya private; jadikan publik manual. Apakah pengaturan itu bisa dibatalkan: perlu diverifikasi.
 
 Operator juga bisa membangun sendiri:
 
 ```bash
-# rencana, belum tersedia
 docker build -t nesto .
 ```
+
+Hentikan dengan `docker stop -t 30 <container>`: upload yang sedang jalan diberi waktu sampai 25 s untuk selesai.
 
 ## Key dan hash
 
 ```bash
-# rencana, belum tersedia
 scripts/gen-key.sh
 ```
 
@@ -52,29 +54,22 @@ Instance free juga spin down bila tidak ada trafik masuk, bisa di-restart kapan 
 | Nama | Jenis |
 |---|---|
 | `NESTO_API_KEY_HASH` | secret |
-| `MAX_UPLOAD_BYTES` | opsional, default 10485760 |
+| `MAX_UPLOAD_BYTES` | opsional, default 10485760, maksimum 104857600. Empat upload paralel menahan filenya di memori; jangan dinaikkan pada 512 MB |
 | `RUST_LOG` | opsional, default `info` |
 
 `PORT` diisi Render. Jangan set variabel `AWS_*`. `render.yaml` hanya referensi.
 
 ## Smoke test
 
-Jalankan terhadap host service (`NESTO_URL=https://<host>`). Pakai branch `dev` Neon. Disarankan credential terpisah dengan `storage:write` saja, bila perlu diberi masa berlaku; credential ini berlaku se-branch dan juga bisa menghapus.
+Pakai branch `dev` Neon. Disarankan credential terpisah dengan `storage:write` saja, bila perlu diberi masa berlaku; credential ini berlaku se-branch dan juga bisa menghapus.
+
+Set `NESTO_URL` (`https://<host>`), `NESTO_API_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, dan `BUCKET`, lalu:
 
 ```bash
-curl -fsS --max-time 90 "$NESTO_URL/healthz"
-
-curl -sS --max-time 90 -w '\n%{http_code} %{time_total}\n' "$NESTO_URL/v1/upload" \
-  -H "Authorization: Bearer $NESTO_API_KEY" \
-  -H "X-S3-Endpoint: $AWS_ENDPOINT_URL_S3" \
-  -H "X-S3-Access-Key-Id: $AWS_ACCESS_KEY_ID" \
-  -H "X-S3-Secret-Access-Key: $AWS_SECRET_ACCESS_KEY" \
-  -H "X-S3-Region: $AWS_REGION" \
-  -H "X-S3-Bucket: $BUCKET" \
-  -F "file=@test.png" -F "convert=webp"
+scripts/smoke.sh
 ```
 
-Harapan: 200 lalu 201. Cek juga key salah → 401, endpoint bukan Neon → 422 `invalid_storage_config`, object ada di bucket, dan log server tidak berisi nilai header atau nama file. Nilai header `curl` terlihat di daftar proses lokal, jadi pakai untuk tes saja.
+Skrip mengecek `/healthz`, key salah (401), endpoint bukan Neon (422 `invalid_storage_config`), serta upload tanpa dan dengan `convert=webp` (201). Ia meninggalkan dua object kecil di bucket. Cek juga object ada di bucket dan log server tidak berisi nilai header atau nama file.
 
 ## Domain (opsional)
 
@@ -88,7 +83,6 @@ Harapan: 200 lalu 201. Cek juga key salah → 401, endpoint bukan Neon → 422 `
 Tanpa keepalive server tetap bekerja, hanya ada cold start. Tetap alive bersifat best effort, bukan jaminan.
 
 ```bash
-# rencana, belum tersedia
 cd ops/keepalive
 npm test
 npm run deploy -- --var HEALTH_URL:https://<host>/healthz
@@ -128,4 +122,15 @@ Setelah timeout, koneksi terputus, respons tidak sah, `storage_unavailable`, ata
 
 ## Hasil pengukuran
 
-Belum ada. Diisi maintainer setelah deploy pertama.
+Belum ada pengukuran di Render. Angka di bawah diukur lokal pada 2026-12-29 dengan container yang CPU-nya dibatasi 0,1; gambar uji berisi noise, durasi termasuk panggilan ke storage yang ditolak.
+
+| Input | Durasi (0,1 CPU) | Memori puncak |
+|---|---|---|
+| JPEG 1920x1080 | 7,7 s | 33 MB |
+| PNG RGBA 2500x2000 (lossless) | 4,7 s | 98 MB |
+| PNG RGBA 4000x3000 (lossy) | 26,8 s | 298 MB |
+| JPEG 4000x3000 | 29,2 s | 157 MB |
+
+Dengan 512 MB dan 0,1 CPU, empat upload paralel (satu konversi PNG 12,2 megapiksel dan tiga file 10 MB) memuncak di 352 MB tanpa OOM.
+
+Tanpa batas CPU, PNG RGBA 6000x4000 memakai 586 MB. Karena itu batas konversi 12,5 megapiksel.

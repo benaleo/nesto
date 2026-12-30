@@ -1,0 +1,12 @@
+# reference only
+services:
+  - type: web
+    name: nesto
+    runtime: image
+    image:
+      url: ghcr.io/benaleo/nesto:v0.1.0
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: NESTO_API_KEY_HASH
+        sync: false
