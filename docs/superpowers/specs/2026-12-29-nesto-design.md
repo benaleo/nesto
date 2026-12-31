@@ -68,6 +68,7 @@ Cloudflare Worker nesto-keepalive ── */10 ── GET /healthz ───▶ n
 |---|---|---|
 | `GET /healthz` | publik | `{"status":"ok","version":"<cargo version>"}`; tidak menyentuh storage |
 | `POST /v1/neon/upload` | API key | upload |
+| `POST /v1/neon/delete` | API key | hapus satu file |
 
 - Route lain 404 dengan body error. Tanpa header CORS.
 - Domain sendiri opsional (contoh `nesto.example.com`). Jika dipakai: DNS tanpa proxy (CNAME ke host Render), sehingga kredensial storage tidak melewati pihak ketiga; koneksi TLS berakhir di Render, lalu subdomain `onrender.com` dinonaktifkan. Tanpa domain sendiri, subdomain `onrender.com` tetap dipakai.
@@ -172,6 +173,14 @@ Body `{"error":{"code","message"}}`.
 - `busy` setelah `SlowDown` jarang, tetapi bisa, meninggalkan object dari percobaan sebelumnya.
 - Tidak idempoten: setiap panggilan sukses membuat objek baru. Setelah timeout, koneksi terputus, respons tidak sah, `storage_unavailable`, atau `internal`, objek bisa saja sudah ada tanpa diketahui namanya (orphan). Jangan retry otomatis.
 
+### 6.5 Delete
+
+`POST /v1/neon/delete`, body JSON `{"path":"<path dari response upload>"}`, header sama dengan 6.1 kecuali `Content-Type`.
+
+- `path` harus berbentuk `[folder/]{uuid v4}.{ext}` seperti hasil upload; bentuk lain, field tambahan, atau body di atas 4 KiB menghasilkan `validation`. Object yang tidak dinamai `nesto` tidak bisa dihapus lewat route ini.
+- Response 200: `{"path","bucket","deleted":true}`. Object yang sudah tidak ada juga 200, karena S3 tidak membedakannya. Idempoten, jadi boleh diulang.
+- Error code sama dengan 6.4. Tidak memakai slot upload.
+
 ## 7. Keamanan
 
 Acuan keamanan: OWASP ASVS.
@@ -263,8 +272,8 @@ Tipe:
 ```
 nesto/
   Cargo.toml  Cargo.lock  Dockerfile  .dockerignore  render.yaml
-  src/{main,lib,serve,config,error,auth,storage_config,storage,images,upload}.rs
-  tests/{upload,serve,env,logs,storage}.rs  tests/common/mod.rs
+  src/{main,lib,serve,config,error,auth,storage_config,storage,images,upload,delete}.rs
+  tests/{upload,delete,serve,env,logs,storage}.rs  tests/common/mod.rs
   ops/keepalive/{wrangler.toml,package.json,src/index.js,src/index.test.js}
   scripts/gen-key.sh             # prints a new key and its hash
   scripts/smoke.sh               # checks a running instance
@@ -355,3 +364,4 @@ const result = await nesto.upload(file, { folder: "thumbnails", convert: "webp" 
 | FR-11 | Client TypeScript | 12 |
 | FR-12 | Publikasi npm | 12 |
 | FR-13 | Provider lain | 7.4 |
+| FR-14 | Hapus file | 6.5 |

@@ -69,7 +69,7 @@ Set `NESTO_URL` (`https://<host>`), `NESTO_API_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS
 scripts/smoke.sh
 ```
 
-Skrip mengecek `/healthz`, key salah (401), endpoint bukan Neon (422 `invalid_storage_config`), serta upload tanpa dan dengan `convert=webp` (201). Ia meninggalkan dua object kecil di bucket. Cek juga object ada di bucket dan log server tidak berisi nilai header atau nama file.
+Skrip mengecek `/healthz`, key salah (401), endpoint bukan Neon (422 `invalid_storage_config`), upload tanpa dan dengan `convert=webp` (201), serta delete (200). Ia meninggalkan satu object kecil di bucket. Cek juga object ada di bucket dan log server tidak berisi nilai header atau nama file.
 
 ## Domain (opsional)
 

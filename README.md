@@ -1,6 +1,6 @@
 # nesto
 
-`nesto` (alias dari Neon Storage) adalah API kecil untuk mengunggah file ke Neon Object Storage. Pemanggil mengirim file dan konfigurasi storage di setiap request; nesto memberi nama baru UUID v4, bisa mengubah gambar ke WebP jika diminta, menyimpan file, lalu mengembalikan nama asli, nama baru, dan path.
+`nesto` (alias dari Neon Storage) adalah API kecil untuk mengunggah dan menghapus file di Neon Object Storage. Pemanggil mengirim file dan konfigurasi storage di setiap request; nesto memberi nama baru UUID v4, bisa mengubah gambar ke WebP jika diminta, menyimpan file, lalu mengembalikan nama asli, nama baru, dan path.
 
 `nesto` gratis dan open source dengan lisensi MIT. Tidak ada versi berbayar. Setiap pengguna menjalankan server-nya sendiri; tidak ada layanan publik bersama.
 
@@ -33,7 +33,7 @@ docker run --rm -e NESTO_API_KEY_HASH -p 10000:10000 nesto
 
 Simpan `NESTO_API_KEY` di password manager; server hanya menerima hash-nya.
 
-`scripts/smoke.sh` menguji instance yang sedang jalan terhadap storage Neon asli. Set `NESTO_URL` (misalnya `http://localhost:10000`), `NESTO_API_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, dan `BUCKET`, lalu jalankan. Skrip meninggalkan dua object kecil di bucket.
+`scripts/smoke.sh` menguji instance yang sedang jalan terhadap storage Neon asli. Set `NESTO_URL` (misalnya `http://localhost:10000`), `NESTO_API_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, dan `BUCKET`, lalu jalankan. Skrip meninggalkan satu object kecil di bucket.
 
 Setelah rilis pertama (belum tersedia):
 
@@ -49,6 +49,7 @@ Detail di [panduan deploy](docs/deploy.md).
 |---|---|
 | `GET /healthz` | publik |
 | `POST /v1/neon/upload` | API key |
+| `POST /v1/neon/delete` | API key |
 
 ```bash
 curl -sS --max-time 90 "$NESTO_URL/v1/neon/upload" \
@@ -74,6 +75,21 @@ Response 201:
   "converted": true
 }
 ```
+
+Hapus file dengan `path` dari response upload dan header yang sama:
+
+```bash
+curl -sS --max-time 90 "$NESTO_URL/v1/neon/delete" \
+  -H "Authorization: Bearer $NESTO_API_KEY" \
+  -H "X-S3-Endpoint: $AWS_ENDPOINT_URL_S3" \
+  -H "X-S3-Access-Key-Id: $AWS_ACCESS_KEY_ID" \
+  -H "X-S3-Secret-Access-Key: $AWS_SECRET_ACCESS_KEY" \
+  -H "X-S3-Region: $AWS_REGION" \
+  -H "X-S3-Bucket: $BUCKET" \
+  --json '{"path":"thumbnails/3f0c1d0e-6a52-4c1b-9d57-0a4b7f2f7c11.webp"}'
+```
+
+Response 200: `{"path":"...","bucket":"my-bucket","deleted":true}`. Hanya path berbentuk `[folder/]{uuid v4}.{ext}` yang diterima. File yang sudah tidak ada juga dijawab 200, jadi aman diulang.
 
 Perhatikan:
 - Hanya untuk server ke server. API key dan `X-S3-*` tidak boleh sampai ke browser.
