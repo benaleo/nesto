@@ -150,3 +150,30 @@ async fn timeout_and_refused_connection_are_unavailable() {
     let got = put("http://127.0.0.1:1", TIMEOUT).await;
     assert_eq!(got, Err(AppError::StorageUnavailable));
 }
+
+#[tokio::test]
+async fn delete_is_path_style_and_maps_errors() {
+    let xml = |code: &str| format!("<Error><Code>{code}</Code><Message>m</Message></Error>");
+    for (status, body, want) in [
+        ("204 No Content", String::new(), Ok(())),
+        ("404 Not Found", xml("NoSuchKey"), Ok(())),
+        (
+            "404 Not Found",
+            xml("NoSuchBucket"),
+            Err(AppError::BucketNotFound),
+        ),
+        (
+            "403 Forbidden",
+            xml("AccessDenied"),
+            Err(AppError::StorageAccessDenied),
+        ),
+    ] {
+        let server = stub(Some(response(status, "", &body))).await;
+        let got = S3Store::new()
+            .delete(&direct(&server.url), "folder/name.txt", TIMEOUT)
+            .await;
+        assert_eq!(got, want, "{status} {body}");
+        let requests = server.requests.lock().unwrap();
+        assert!(requests[0].starts_with(b"DELETE /bucket-marker/folder/name.txt"));
+    }
+}

@@ -39,7 +39,7 @@ impl AppError {
                 "method not allowed",
             ),
             Self::FileTooLarge => (S::PAYLOAD_TOO_LARGE, "file_too_large", "file is too large"),
-            Self::Validation => (INVALID, "validation", "invalid upload request"),
+            Self::Validation => (INVALID, "validation", "invalid request"),
             Self::UnsupportedConvert => (INVALID, "unsupported_convert", "convert must be webp"),
             Self::UnsupportedImage => (
                 INVALID,

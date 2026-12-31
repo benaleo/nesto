@@ -89,4 +89,10 @@ ok=1
 report "$ok" 'upload with convert=webp 201'
 if [[ $status == 201 ]]; then printf '      created: %s\n' "$(object_path)"; fi
 
+path=$(object_path)
+request --json "{\"path\":\"$path\"}" "$base/v1/neon/delete" < <(auth "$NESTO_API_KEY"; storage "$AWS_ENDPOINT_URL_S3")
+ok=1
+[[ $status == 200 ]] && has '"deleted":true' && ok=0
+report "$ok" 'delete 200'
+
 exit "$failed"

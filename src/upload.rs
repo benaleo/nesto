@@ -28,15 +28,15 @@ use crate::storage_config::StorageConfig;
 
 pub(crate) const MAX_CONCURRENT: usize = 4;
 pub(crate) const SLOT_WAIT: Duration = Duration::from_secs(20);
-const BODY_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const BODY_TIMEOUT: Duration = Duration::from_secs(60);
 const STORAGE_TIMEOUT: Duration = Duration::from_secs(60);
-const REQUEST_DEADLINE: Duration = Duration::from_secs(75);
+pub(crate) const REQUEST_DEADLINE: Duration = Duration::from_secs(75);
 pub(crate) const FRAMING: usize = 64 * 1024;
 const MAX_TEXT_FIELD: usize = 1024;
 const UNAUTHORIZED_DRAIN: (usize, Duration) = (1024 * 1024, Duration::from_secs(2));
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 // lets the sdk time out first, so its error gets logged
-const PUT_GRACE: Duration = Duration::from_millis(500);
+pub(crate) const PUT_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy)]
 enum Convert {
@@ -45,11 +45,20 @@ enum Convert {
 }
 
 #[derive(Clone, Copy)]
-struct Arrival(Instant, Uuid);
+pub(crate) struct Arrival(pub Instant, pub Uuid);
+
+impl Arrival {
+    pub(crate) fn of(req: &Request) -> Self {
+        req.extensions()
+            .get::<Self>()
+            .copied()
+            .unwrap_or_else(|| Self(Instant::now(), Uuid::new_v4()))
+    }
+}
 
 /// set when the client stopped sending, so there is nothing to wait for
 #[derive(Clone, Copy)]
-struct NoDrain;
+pub(crate) struct NoDrain;
 
 /// hands the request body back once the handler lets go of it
 struct Lent {
@@ -115,6 +124,7 @@ struct Stored {
 
 /// writes on drop, so a request the client abandons is logged too
 struct LogLine {
+    op: &'static str,
     id: Uuid,
     start: Instant,
     answered: Option<Duration>,
@@ -133,18 +143,20 @@ impl Drop for LogLine {
             duration_ms = self.answered.unwrap_or_else(|| self.start.elapsed()).as_millis() as u64,
             size = self.size,
             converted = self.converted,
-            "upload"
+            "{}",
+            self.op
         );
     }
 }
 
 pub(crate) async fn log_request(
-    State(state): State<AppState>,
+    State((state, op)): State<(AppState, &'static str)>,
     req: Request,
     next: Next,
 ) -> Response {
     let start = Instant::now();
     let mut line = LogLine {
+        op,
         id: Uuid::new_v4(),
         start,
         answered: None,
@@ -198,11 +210,7 @@ pub(crate) async fn upload(
     State(state): State<AppState>,
     req: Request,
 ) -> Result<Response, AppError> {
-    let Arrival(arrival, id) = req
-        .extensions()
-        .get::<Arrival>()
-        .copied()
-        .unwrap_or_else(|| Arrival(Instant::now(), Uuid::new_v4()));
+    let Arrival(arrival, id) = Arrival::of(&req);
     let deadline = arrival + REQUEST_DEADLINE;
     let storage = StorageConfig::from_headers(req.headers())?;
 
@@ -381,7 +389,7 @@ async fn run_bounded<T: Send + 'static>(
         .map_err(|_| AppError::Internal)
 }
 
-fn put_timeout(now: Instant, deadline: Instant) -> Result<Duration, AppError> {
+pub(crate) fn put_timeout(now: Instant, deadline: Instant) -> Result<Duration, AppError> {
     let left = deadline.saturating_duration_since(now);
     if left.is_zero() {
         return Err(AppError::Busy);
@@ -401,7 +409,7 @@ fn base_name(filename: &str) -> String {
     out
 }
 
-fn parse_folder(folder: &str) -> Result<Option<String>, AppError> {
+pub(crate) fn parse_folder(folder: &str) -> Result<Option<String>, AppError> {
     if folder.is_empty() {
         return Ok(None);
     }

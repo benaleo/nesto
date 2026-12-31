@@ -33,6 +33,7 @@ pub struct Put {
 #[derive(Default)]
 pub struct MemoryStore {
     pub puts: Mutex<Vec<Put>>,
+    pub deletes: Mutex<Vec<(String, Duration)>>,
     pub fail: Option<AppError>,
     pub stall: bool,
     pub panic: bool,
@@ -55,6 +56,19 @@ impl BlobStore for MemoryStore {
             timeout,
         });
         assert!(!self.panic, "panic-marker");
+        if self.stall {
+            std::future::pending::<()>().await;
+        }
+        self.fail.map_or(Ok(()), Err)
+    }
+
+    async fn delete(
+        &self,
+        _: &StorageConfig,
+        key: &str,
+        timeout: Duration,
+    ) -> Result<(), AppError> {
+        self.deletes.lock().unwrap().push((key.into(), timeout));
         if self.stall {
             std::future::pending::<()>().await;
         }
@@ -106,12 +120,18 @@ pub fn multipart(parts: &[Part]) -> Vec<u8> {
 }
 
 pub fn request() -> request::Builder {
-    Request::post("/v1/neon/upload")
-        .header("authorization", format!("Bearer {KEY}"))
-        .header(
-            "content-type",
-            format!("multipart/form-data; boundary={BOUNDARY}"),
-        )
+    with_headers(Request::post("/v1/neon/upload")).header(
+        "content-type",
+        format!("multipart/form-data; boundary={BOUNDARY}"),
+    )
+}
+
+pub fn delete_request() -> request::Builder {
+    with_headers(Request::post("/v1/neon/delete")).header("content-type", "application/json")
+}
+
+fn with_headers(req: request::Builder) -> request::Builder {
+    req.header("authorization", format!("Bearer {KEY}"))
         .header("x-s3-endpoint", ENDPOINT)
         .header("x-s3-access-key-id", "AKID-MARKER")
         .header("x-s3-secret-access-key", "SECRET-MARKER")

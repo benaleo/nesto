@@ -29,6 +29,9 @@ pub trait BlobStore: Send + Sync {
         mime: &str,
         timeout: Duration,
     ) -> Result<(), AppError>;
+
+    async fn delete(&self, c: &StorageConfig, key: &str, timeout: Duration)
+    -> Result<(), AppError>;
 }
 
 pub struct S3Store {
@@ -43,6 +46,37 @@ impl S3Store {
 
     pub fn with_http_client(http: SharedHttpClient) -> Self {
         Self { http }
+    }
+
+    fn client(
+        &self,
+        c: &StorageConfig,
+        timeout: Duration,
+    ) -> (aws_sdk_s3::Client, Arc<AtomicBool>) {
+        let blocked = Arc::new(AtomicBool::new(false));
+        let conf = aws_sdk_s3::Config::builder()
+            .interceptor(SameOrigin {
+                want: origin(&c.endpoint),
+                blocked: blocked.clone(),
+            })
+            .behavior_version(BehaviorVersion::latest())
+            .http_client(self.http.clone())
+            .timeout_config(TimeoutConfig::builder().operation_timeout(timeout).build())
+            .retry_config(RetryConfig::standard())
+            .credentials_provider(Credentials::new(
+                &c.access_key_id,
+                &c.secret_access_key,
+                None,
+                None,
+                "request",
+            ))
+            .region(Region::new(c.region.clone()))
+            .endpoint_url(&c.endpoint)
+            .force_path_style(true)
+            .request_checksum_calculation(RequestChecksumCalculation::WhenRequired)
+            .response_checksum_validation(ResponseChecksumValidation::WhenRequired)
+            .build();
+        (aws_sdk_s3::Client::from_conf(conf), blocked)
     }
 }
 
@@ -125,30 +159,8 @@ impl BlobStore for S3Store {
         mime: &str,
         timeout: Duration,
     ) -> Result<(), AppError> {
-        let blocked = Arc::new(AtomicBool::new(false));
-        let conf = aws_sdk_s3::Config::builder()
-            .interceptor(SameOrigin {
-                want: origin(&c.endpoint),
-                blocked: blocked.clone(),
-            })
-            .behavior_version(BehaviorVersion::latest())
-            .http_client(self.http.clone())
-            .timeout_config(TimeoutConfig::builder().operation_timeout(timeout).build())
-            .retry_config(RetryConfig::standard())
-            .credentials_provider(Credentials::new(
-                &c.access_key_id,
-                &c.secret_access_key,
-                None,
-                None,
-                "request",
-            ))
-            .region(Region::new(c.region.clone()))
-            .endpoint_url(&c.endpoint)
-            .force_path_style(true)
-            .request_checksum_calculation(RequestChecksumCalculation::WhenRequired)
-            .response_checksum_validation(ResponseChecksumValidation::WhenRequired)
-            .build();
-        aws_sdk_s3::Client::from_conf(conf)
+        let (client, blocked) = self.client(c, timeout);
+        client
             .put_object()
             .bucket(&c.bucket)
             .key(key)
@@ -157,32 +169,57 @@ impl BlobStore for S3Store {
             .send()
             .await
             .map(drop)
-            .map_err(|e| {
-                let (http_status, code) = match &e {
-                    SdkError::ServiceError(s) => (s.raw().status().as_u16(), s.err().code()),
-                    SdkError::ResponseError(r) => (r.raw().status().as_u16(), None),
-                    _ => (0, None),
-                };
-                tracing::warn!(
-                    http_status,
-                    service_code = known(code),
-                    "storage put failed"
-                );
-                if blocked.load(Ordering::Relaxed) {
-                    return AppError::InvalidStorageConfig;
-                }
-                match &e {
-                    SdkError::ServiceError(s) => classify(http_status, code, s.err().message()),
-                    SdkError::ResponseError(_) => match http_status {
-                        200..=299 => AppError::StorageUnavailable,
-                        status => classify(status, None, None),
-                    },
-                    SdkError::TimeoutError(_) | SdkError::DispatchFailure(_) => {
-                        AppError::StorageUnavailable
-                    }
-                    _ => AppError::Internal,
-                }
-            })
+            .map_err(|e| failure("put", &e, &blocked))
+    }
+
+    async fn delete(
+        &self,
+        c: &StorageConfig,
+        key: &str,
+        timeout: Duration,
+    ) -> Result<(), AppError> {
+        let (client, blocked) = self.client(c, timeout);
+        match client
+            .delete_object()
+            .bucket(&c.bucket)
+            .key(key)
+            .send()
+            .await
+        {
+            Ok(_) => Ok(()),
+            // s3 answers 204 for a missing key, so treat this the same
+            Err(SdkError::ServiceError(s)) if s.err().code() == Some("NoSuchKey") => Ok(()),
+            Err(e) => Err(failure("delete", &e, &blocked)),
+        }
+    }
+}
+
+fn failure<E: ProvideErrorMetadata>(
+    op: &'static str,
+    e: &SdkError<E>,
+    blocked: &AtomicBool,
+) -> AppError {
+    let (http_status, code) = match e {
+        SdkError::ServiceError(s) => (s.raw().status().as_u16(), s.err().code()),
+        SdkError::ResponseError(r) => (r.raw().status().as_u16(), None),
+        _ => (0, None),
+    };
+    tracing::warn!(
+        http_status,
+        service_code = known(code),
+        "storage {op} failed"
+    );
+    if blocked.load(Ordering::Relaxed) {
+        return AppError::InvalidStorageConfig;
+    }
+    match e {
+        SdkError::ServiceError(s) => classify(http_status, code, s.err().message()),
+        SdkError::ResponseError(_) => match http_status {
+            200..=299 => AppError::StorageUnavailable,
+            status => classify(status, None, None),
+        },
+        SdkError::TimeoutError(_) | SdkError::DispatchFailure(_) => AppError::StorageUnavailable,
+        _ => AppError::Internal,
     }
 }
 

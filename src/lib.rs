@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod config;
+mod delete;
 pub mod error;
 pub mod images;
 pub mod serve;
@@ -51,12 +52,19 @@ pub fn app(state: AppState) -> Router {
         ))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::require))
         .route_layer(middleware::from_fn_with_state(
-            state.clone(),
+            (state.clone(), "upload"),
+            upload::log_request,
+        ));
+    let delete = post(delete::delete)
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth::require))
+        .route_layer(middleware::from_fn_with_state(
+            (state.clone(), "delete"),
             upload::log_request,
         ));
     Router::new()
         .route("/healthz", get(healthz))
         .route("/v1/neon/upload", upload)
+        .route("/v1/neon/delete", delete)
         .fallback(async || AppError::NotFound)
         .method_not_allowed_fallback(async || AppError::MethodNotAllowed)
         .with_state(state)

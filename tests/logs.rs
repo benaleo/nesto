@@ -66,6 +66,11 @@ async fn logs_and_errors_carry_no_secrets() {
     run(Some(AppError::StorageUnavailable), &parts).await;
     run(None, &[file("file-marker.txt", b"x"), text("folder", "A")]).await;
 
+    let name = "3f0c1d0e-6a52-4c1b-9d57-0a4b7f2f7c11.txt";
+    let body = serde_json::json!({ "path": name }).to_string();
+    let req = delete_request().body(Body::from(body)).unwrap();
+    assert_eq!(send(state(Arc::default()), req).await.0, 200);
+
     // real client, so sdk and http logging is exercised too
     let denied = stub(Some(response("403 Forbidden", "", ""))).await;
     for endpoint in [&denied.url, "http://127.0.0.1:1"] {
@@ -82,6 +87,8 @@ async fn logs_and_errors_carry_no_secrets() {
     }
 
     let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(logs.matches(" delete request_id=").count(), 1, "{logs}");
+    assert!(!logs.contains(name));
     assert!(logs.contains("shown-warning") && logs.contains("shown-debug"));
     assert!(!logs.contains("hidden-marker"));
     assert_eq!(logs.matches(" upload request_id=").count(), 4, "{logs}");
